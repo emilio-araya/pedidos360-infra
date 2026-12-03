@@ -88,6 +88,24 @@ Estado verificado el 2026-10-28 en la cuenta del AWS Academy Learner Lab (`us-ea
 
 **Lo que funciona hoy:** el backend corre en una instancia EC2 (`pedidos360-backend`) con Docker Compose, levantada **fuera de Terraform**. Es la que se usa para la demo.
 
+El arranque en la instancia usa el compose base más el override de EC2:
+
+```bash
+ssh -i <clave>.pem ubuntu@<IP-pública>
+cd ~/pedidos360-infra
+
+# todo el stack
+docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d
+
+# sólo Kafka y su inicialización de tópicos
+docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d kafka kafka-init kafka-ui
+```
+
+El `.env` real vive únicamente en la instancia (está en `.gitignore`). Los contenedores usan
+`restart: unless-stopped`, así que vuelven solos cuando arranca el host: eso es una red de
+seguridad, no el procedimiento de arranque. `catalog` tarda hasta ~3 minutos en quedar listo
+porque espera a Oracle, y durante esa ventana responde error de conexión al catálogo.
+
 **Lo que creó Terraform:** un `apply` anterior quedó a medias, por los límites del laboratorio:
 
 | Componente | Estado | Detalle |
