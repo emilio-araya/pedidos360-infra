@@ -188,7 +188,7 @@ No se verificó: el camino de reintento transitorio contra el broker real (cubie
 
 ## Despliegue en EC2: pendiente
 
-El override `deploy/ec2/docker-compose.ec2.yml` vive sólo en el servidor. Para desplegar hace falta agregar el bloque `RABBITMQ_*` al `.env` del servidor y revisar que el override no contradiga la red ni los puertos del broker. El broker suma un contenedor a la instancia; su consumo de memoria no se midió en este proyecto y conviene revisarlo con `docker stats` después del primer despliegue.
+El override [`deploy/ec2/docker-compose.ec2.yml`](../deploy/ec2/docker-compose.ec2.yml) está versionado en este repositorio; sólo el `.env` vive en el servidor. Para desplegar hace falta agregar el bloque `RABBITMQ_*` al `.env` del servidor y revisar que el override no contradiga la red ni los puertos del broker. El broker suma un contenedor a la instancia; su consumo de memoria no se midió en este proyecto y conviene revisarlo con `docker stats` después del primer despliegue.
 
 ## Desviaciones respecto de la directriz de arquitectura
 

@@ -101,7 +101,7 @@ docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d
 docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d kafka kafka-init kafka-ui
 ```
 
-El `.env` real vive únicamente en la instancia (está en `.gitignore`). Los contenedores usan
+El override y el `Caddyfile` de EC2 están versionados en [`deploy/ec2/`](deploy/ec2/README.md); el `.env` real sigue viviendo únicamente en la instancia (está en `.gitignore`). Los contenedores usan
 `restart: unless-stopped`, así que vuelven solos cuando arranca el host: eso es una red de
 seguridad, no el procedimiento de arranque. `catalog` tarda hasta ~3 minutos en quedar listo
 porque espera a Oracle, y durante esa ventana responde error de conexión al catálogo.
