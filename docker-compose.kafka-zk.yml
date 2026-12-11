@@ -1,77 +1,139 @@
-# Alternativa ZooKeeper para la arquitectura Kafka.
+# Clúster Kafka clásico con ZooKeeper (3 nodos ZooKeeper + 3 brokers Kafka + Kafka UI).
 #
 # El stack principal (docker-compose.yml) corre Kafka en modo KRaft, que es el
 # único modo soportado por Kafka 4.x. Este archivo levanta la arquitectura
-# clásica —ZooKeeper + broker— por si la evaluación pide ZooKeeper de forma
-# explícita. Usa imágenes de Confluent porque la imagen oficial `apache/kafka`
-# ya no sabe arrancar en modo ZooKeeper.
+# clásica distribuida —ensemble de 3 nodos ZooKeeper + 3 brokers Kafka con
+# factor de replicación 3 y min.insync.replicas=2— junto a Kafka UI para
+# administrar brokers y tópicos. Usa imágenes de Confluent porque la imagen
+# oficial `apache/kafka` ya no soporta modo ZooKeeper.
 #
 #   docker compose -f docker-compose.kafka-zk.yml up -d
 #   docker compose -f docker-compose.kafka-zk.yml logs kafka-init
+#   docker compose -f docker-compose.kafka-zk.yml exec kafka-1 \
+#       kafka-topics --bootstrap-server localhost:9092 --describe
 #   docker compose -f docker-compose.kafka-zk.yml down
 #
-# Incluye una Kafka UI en http://127.0.0.1:8087 (solo loopback, escritura
-# habilitada) para administrar este clúster desde la interfaz.
+# Incluye Kafka UI en http://127.0.0.1:8087 (solo loopback, escritura
+# habilitada) conectada a los tres brokers.
 #
 # Tiene su propio nombre de proyecto, red y volúmenes: convive con el stack
-# principal sin chocar en nombres ni en datos.
+# principal y con docker-compose.kafka-cluster.yml sin chocar en nombres ni datos.
 name: pedidos360-kafka-zk
 
+x-zookeeper-node: &zookeeper-node
+  image: confluentinc/cp-zookeeper:7.9.0
+  environment: &zookeeper-env
+    ZOOKEEPER_CLIENT_PORT: "2181"
+    ZOOKEEPER_TICK_TIME: "2000"
+    ZOOKEEPER_INIT_LIMIT: "5"
+    ZOOKEEPER_SYNC_LIMIT: "2"
+    ZOOKEEPER_SERVERS: "zookeeper-1:2888:3888;zookeeper-2:2888:3888;zookeeper-3:2888:3888"
+    KAFKA_HEAP_OPTS: "-Xms128m -Xmx256m"
+  networks:
+    - kafka-zk
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2181'"]
+    interval: 5s
+    timeout: 5s
+    retries: 18
+    start_period: 15s
+  restart: unless-stopped
+
+x-kafka-node: &kafka-node
+  image: confluentinc/cp-kafka:7.9.0
+  environment: &kafka-env
+    KAFKA_ZOOKEEPER_CONNECT: "zookeeper-1:2181,zookeeper-2:2181,zookeeper-3:2181"
+    KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092"
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT"
+    KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+    KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+    KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+    KAFKA_MIN_INSYNC_REPLICAS: "2"
+    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    KAFKA_LOG_DIRS: "/var/lib/kafka/data"
+    KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+  networks:
+    - kafka-zk
+  depends_on:
+    zookeeper-1:
+      condition: service_healthy
+    zookeeper-2:
+      condition: service_healthy
+    zookeeper-3:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+    interval: 10s
+    timeout: 10s
+    retries: 18
+    start_period: 30s
+  restart: unless-stopped
+
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.9.0
-    hostname: zookeeper
+  zookeeper-1:
+    <<: *zookeeper-node
+    hostname: zookeeper-1
     environment:
-      ZOOKEEPER_CLIENT_PORT: "2181"
-      ZOOKEEPER_TICK_TIME: "2000"
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: "1"
     volumes:
-      - zookeeper-data:/var/lib/zookeeper/data
-      - zookeeper-log:/var/lib/zookeeper/log
-    networks:
-      - kafka-zk
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2181'"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 10s
-    restart: unless-stopped
+      - zookeeper-1-data:/var/lib/zookeeper/data
+      - zookeeper-1-log:/var/lib/zookeeper/log
 
-  # Un broker en modo ZooKeeper. Los tópicos del contrato los crea kafka-init,
-  # igual que en el stack principal.
-  kafka:
-    image: confluentinc/cp-kafka:7.9.0
-    hostname: kafka
+  zookeeper-2:
+    <<: *zookeeper-node
+    hostname: zookeeper-2
     environment:
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: "2"
+    volumes:
+      - zookeeper-2-data:/var/lib/zookeeper/data
+      - zookeeper-2-log:/var/lib/zookeeper/log
+
+  zookeeper-3:
+    <<: *zookeeper-node
+    hostname: zookeeper-3
+    environment:
+      <<: *zookeeper-env
+      ZOOKEEPER_SERVER_ID: "3"
+    volumes:
+      - zookeeper-3-data:/var/lib/zookeeper/data
+      - zookeeper-3-log:/var/lib/zookeeper/log
+
+  kafka-1:
+    <<: *kafka-node
+    hostname: kafka-1
+    environment:
+      <<: *kafka-env
       KAFKA_BROKER_ID: "1"
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
-      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-1:9092"
     volumes:
-      - kafka-data:/var/lib/kafka/data
-    networks:
-      - kafka-zk
-    depends_on:
-      zookeeper:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1"]
-      interval: 10s
-      timeout: 10s
-      retries: 12
-      start_period: 20s
-    restart: unless-stopped
+      - kafka-1-data:/var/lib/kafka/data
 
-  # Mismos tópicos y mismas configuraciones que el job del stack principal.
+  kafka-2:
+    <<: *kafka-node
+    hostname: kafka-2
+    environment:
+      <<: *kafka-env
+      KAFKA_BROKER_ID: "2"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-2:9092"
+    volumes:
+      - kafka-2-data:/var/lib/kafka/data
+
+  kafka-3:
+    <<: *kafka-node
+    hostname: kafka-3
+    environment:
+      <<: *kafka-env
+      KAFKA_BROKER_ID: "3"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-3:9092"
+    volumes:
+      - kafka-3-data:/var/lib/kafka/data
+
+  # Mismos tópicos del contrato, replicados en los 3 brokers (RF=3, min.insync.replicas=2).
   kafka-init:
     image: confluentinc/cp-kafka:7.9.0
     entrypoint: ["/bin/bash", "-c"]
@@ -79,20 +141,24 @@ services:
       - >-
         set -e;
         for topic in pedidos360.order-events pedidos360.order-events.DLT pedidos360.notification-events pedidos360.notification-events.DLT; do
-        kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists
-        --topic "$$topic" --partitions 3 --replication-factor 1;
+        kafka-topics --bootstrap-server kafka-1:9092 --create --if-not-exists
+        --topic "$$topic" --partitions 3 --replication-factor 3;
         done;
-        kafka-configs --bootstrap-server kafka:9092 --alter --entity-type topics
-        --entity-name pedidos360.order-events --add-config retention.ms=604800000,cleanup.policy=delete;
-        kafka-configs --bootstrap-server kafka:9092 --alter --entity-type topics
-        --entity-name pedidos360.order-events.DLT --add-config retention.ms=1209600000;
-        kafka-configs --bootstrap-server kafka:9092 --alter --entity-type topics
-        --entity-name pedidos360.notification-events --add-config retention.ms=604800000,cleanup.policy=delete;
-        kafka-configs --bootstrap-server kafka:9092 --alter --entity-type topics
-        --entity-name pedidos360.notification-events.DLT --add-config retention.ms=1209600000;
-        kafka-topics --bootstrap-server kafka:9092 --describe --topic pedidos360.order-events
+        kafka-configs --bootstrap-server kafka-1:9092 --alter --entity-type topics
+        --entity-name pedidos360.order-events --add-config retention.ms=604800000,cleanup.policy=delete,min.insync.replicas=2;
+        kafka-configs --bootstrap-server kafka-1:9092 --alter --entity-type topics
+        --entity-name pedidos360.order-events.DLT --add-config retention.ms=1209600000,min.insync.replicas=2;
+        kafka-configs --bootstrap-server kafka-1:9092 --alter --entity-type topics
+        --entity-name pedidos360.notification-events --add-config retention.ms=604800000,cleanup.policy=delete,min.insync.replicas=2;
+        kafka-configs --bootstrap-server kafka-1:9092 --alter --entity-type topics
+        --entity-name pedidos360.notification-events.DLT --add-config retention.ms=1209600000,min.insync.replicas=2;
+        kafka-topics --bootstrap-server kafka-1:9092 --describe --topic pedidos360.order-events
     depends_on:
-      kafka:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
         condition: service_healthy
     networks:
       - kafka-zk
@@ -100,19 +166,22 @@ services:
 
   # Kafka UI para este clúster ZK: loopback solamente, escritura habilitada
   # (el requisito de la pauta pide administrar brokers y tópicos desde la UI).
-  # En 8087 para no chocar con la UI del stack principal (8086). La red
-  # `kafka-zk` no es interna, así que el puerto se publica directamente.
+  # En 8087 para no chocar con la UI del stack principal (8086).
   kafka-ui:
     image: kafbat/kafka-ui:v1.5.0
     environment:
       KAFKA_CLUSTERS_0_NAME: pedidos360-zk
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
       KAFKA_CLUSTERS_0_READONLY: "false"
       DYNAMIC_CONFIG_ENABLED: "false"
     ports:
       - "127.0.0.1:${KAFKA_UI_ZK_PORT:-8087}:8080"
     depends_on:
-      kafka:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
         condition: service_healthy
     networks:
       - kafka-zk
@@ -129,9 +198,21 @@ networks:
     name: pedidos360-kafka-zk
 
 volumes:
-  zookeeper-data:
-    name: pedidos360-zk-zookeeper-data
-  zookeeper-log:
-    name: pedidos360-zk-zookeeper-log
-  kafka-data:
-    name: pedidos360-zk-kafka-data
+  zookeeper-1-data:
+    name: pedidos360-zk-zookeeper-1-data
+  zookeeper-1-log:
+    name: pedidos360-zk-zookeeper-1-log
+  zookeeper-2-data:
+    name: pedidos360-zk-zookeeper-2-data
+  zookeeper-2-log:
+    name: pedidos360-zk-zookeeper-2-log
+  zookeeper-3-data:
+    name: pedidos360-zk-zookeeper-3-data
+  zookeeper-3-log:
+    name: pedidos360-zk-zookeeper-3-log
+  kafka-1-data:
+    name: pedidos360-zk-kafka-1-data
+  kafka-2-data:
+    name: pedidos360-zk-kafka-2-data
+  kafka-3-data:
+    name: pedidos360-zk-kafka-3-data

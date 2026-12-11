@@ -138,9 +138,10 @@ docker compose -f docker-compose.kafka-zk.yml down -v
 
 | Servicio | Imagen | Rol |
 |---|---|---|
-| `zookeeper` | `confluentinc/cp-zookeeper:7.9.0` | Almacén de metadatos en el puerto 2181, sólo en su red. |
-| `kafka` | `confluentinc/cp-kafka:7.9.0` | Broker en modo ZooKeeper (`KAFKA_ZOOKEEPER_CONNECT=zookeeper:2181`), Kafka 3.9. |
-| `kafka-init` | `confluentinc/cp-kafka:7.9.0` | Mismos tópicos y mismas configuraciones que el job del stack principal. |
+| `zookeeper-1`, `zookeeper-2`, `zookeeper-3` | `confluentinc/cp-zookeeper:7.9.0` | Ensemble de 3 nodos ZooKeeper (puerto 2181, quorum 2888/3888), sólo en su red. |
+| `kafka-1`, `kafka-2`, `kafka-3` | `confluentinc/cp-kafka:7.9.0` | 3 brokers en modo ZooKeeper (`KAFKA_ZOOKEEPER_CONNECT=zookeeper-1:2181,zookeeper-2:2181,zookeeper-3:2181`), Kafka 3.9, `replication.factor=3`, `min.insync.replicas=2`. |
+| `kafka-init` | `confluentinc/cp-kafka:7.9.0` | Crea los 4 tópicos del contrato con 3 particiones y RF=3. |
+| `kafka-ui` | `kafbat/kafka-ui:v1.5.0` | Consola web con escritura habilitada en `http://127.0.0.1:8087` conectada a los 3 brokers. |
 
 Detalles que importan:
 
